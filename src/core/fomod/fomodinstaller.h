@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include "choices.h"
 #include "installstep.h"
 #include <algorithm>
 #include <filesystem>
@@ -78,6 +79,29 @@ public:
    * \return Mod name and version.
    */
   static std::pair<std::string, std::string> getMetaData(const std::filesystem::path& path);
+  /*!
+   * \brief Extracts the module name from a fomod config file in path/fomod/ModuleConfig.xml
+   * \param path Mod root directory.
+   * \return The module name.
+   */
+  static std::string getModuleName(const std::filesystem::path& path);
+  /*!
+   * \brief Returns all choices made so far. This includes the current step.
+   * \param selection Selection for the current step. For every group: for every plugin:
+   * True if selected.
+   * \return The choices.
+   */
+  Choices getChoices(const std::vector<std::vector<bool>>& selection) const;
+  /*!
+   * \brief Applies choices made during a previous installation to the current step.
+   *
+   * Plugins which did not exist during the previous installation use their default value. Previous
+   * choices are ignored for plugins which are now either required or not usable.
+   * \param choices The previous choices.
+   * \return For every group: for every plugin: True if selected. This is empty if there
+   * are no previous choices for the current step.
+   */
+  std::vector<std::vector<bool>> getPreviousSelection(const Choices& choices) const;
 
 private:
   /*! \brief Source fomod config file. */
@@ -98,6 +122,8 @@ private:
   std::filesystem::path mod_base_path_;
   /*! \brief Previous selections made during installation process. */
   std::vector<std::vector<std::vector<bool>>> prev_selections_;
+  /*! \brief For every element in prev_selections_: The index of the step it was made in. */
+  std::vector<int> prev_steps_;
   /*! \brief Used to evaluate game version conditions. */
   std::function<bool(std::string)> version_eval_fun_ = [](auto s) { return true; };
   /*! \brief Used to evaluate fomm version conditions. */
@@ -153,6 +179,14 @@ private:
   static std::pair<std::string, std::string> getFomodPath(
     const std::filesystem::path& source,
     const std::string& file_name = "ModuleConfig.xml");
+  /*!
+   * \brief Applies choices made during a previous installation to one group.
+   * \param group Target group.
+   * \param old_group The previous choices for that group.
+   * \return For every plugin: True if selected.
+   */
+  static std::vector<bool> getPreviousGroupSelection(const PluginGroup& group,
+                                                     const Choices::Group& old_group);
   /*!
    * \brief Sorts given vector according to given ordering type.
    * \param source Vector to be sorted.

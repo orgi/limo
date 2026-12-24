@@ -1,5 +1,6 @@
 #include "moddedapplication.h"
 #include "deployerfactory.h"
+#include "fomod/fomodinstaller.h"
 #include "installer.h"
 #include "parseerror.h"
 #include "pathutils.h"
@@ -160,6 +161,7 @@ void ModdedApplication::installMod(const ImportModInfo& info)
                                info.remote_file_id,
                                info.remote_type);
   installer_map_[mod_id] = info.installer;
+  updateFomodChoices(info);
   progress_node.child(0).advance();
   if(info.target_group_id >= 0)
   {
@@ -1042,6 +1044,25 @@ void ModdedApplication::overwriteBackup(int target_id, int source_backup, int de
   bak_man_.overwriteBackup(target_id, source_backup, dest_backup);
 }
 
+fomod::Choices ModdedApplication::getFomodChoices(const ImportModInfo& info) const
+{
+  if(fomod_choices_.empty())
+    return {};
+  const auto [root_level, prefix, installer] =
+    Installer::detectInstallerSignature(info.current_path);
+  if(installer != Installer::FOMODINSTALLER)
+    return {};
+
+  const std::string module_name = fomod::FomodInstaller::getModuleName(info.current_path / prefix);
+  auto choices = str::find_last_if(fomod_choices_,
+                                   [&](const fomod::Choices& other)
+                                   { return other.belongsTo(module_name, info.remote_mod_id); });
+  // The module name may have changed in an update.
+  if(choices.empty() && info.remote_mod_id != -1)
+    choices = str::find_last(fomod_choices_, info.remote_mod_id, &fomod::Choices::remote_mod_id);
+  return choices.empty() ? fomod::Choices{} : choices.front();
+}
+
 void ModdedApplication::cleanupFailedInstallation()
 {
   Installer::cleanupFailedInstallation(staging_dir_, last_mod_id_);
@@ -1656,6 +1677,9 @@ void ModdedApplication::updateSettings(bool write)
       json_settings_["auto_tags"][i] = auto_tags_[i].toJson();
   }
 
+  for(int i = 0; i < fomod_choices_.size(); i++)
+    json_settings_["fomod_choices"][i] = fomod_choices_[i].toJson();
+
   json_settings_["steam_app_id"] = steam_app_id_;
 
   if(write)
@@ -1701,6 +1725,7 @@ void ModdedApplication::updateState(bool read)
   auto_tags_.clear();
   auto_tag_map_.clear();
   installer_map_.clear();
+  fomod_choices_.clear();
 
   if(read)
   {
@@ -1745,6 +1770,8 @@ void ModdedApplication::updateState(bool read)
                        (staging_dir_ / CONFIG_FILE_NAME).string() + "\"");
     installer_map_[installed_mods[i]["id"].asInt()] = installer;
   }
+  for(const auto& choices : json_settings_["fomod_choices"])
+    fomod_choices_.emplace_back(choices);
   Json::Value groups = json_settings_["groups"];
   for(int group = 0; group < groups.size(); group++)
   {
@@ -2075,6 +2102,7 @@ void ModdedApplication::replaceMod(const ImportModInfo& info)
   index->remote_mod_id = info.remote_mod_id;
   index->remote_file_id = info.remote_file_id;
   index->remote_type = info.remote_type;
+  updateFomodChoices(info);
 
   std::vector<float> weights_profiles;
   std::vector<float> weights_mods;
@@ -2127,6 +2155,26 @@ void ModdedApplication::replaceMod(const ImportModInfo& info)
   updateAutoTagMap();
 
   updateSettings(true);
+}
+
+void ModdedApplication::updateFomodChoices(const ImportModInfo& info)
+{
+  if(info.installer != Installer::FOMODINSTALLER || info.fomod_choices.steps.empty())
+    return;
+  fomod::Choices choices = info.fomod_choices;
+  choices.remote_mod_id = info.remote_mod_id;
+  const auto old_choices =
+    str::find_last_if(fomod_choices_,
+                      [&choices](const fomod::Choices& other)
+                      { return other.belongsTo(choices.module_name, choices.remote_mod_id); });
+  if(!old_choices.empty())
+  {
+    // The id is not known when reinstalling from a local file.
+    if(choices.remote_mod_id == -1)
+      choices.remote_mod_id = old_choices.front().remote_mod_id;
+    fomod_choices_.erase(old_choices.begin());
+  }
+  fomod_choices_.push_back(choices);
 }
 
 void ModdedApplication::updateManualTagMap()

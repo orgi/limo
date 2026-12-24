@@ -535,6 +535,7 @@ void AddModDialog::on_buttonBox_accepted()
     if(!fomod_dialog_->hasSteps())
     {
       import_mod_info_.files = fomod_dialog_->getResult();
+      import_mod_info_.fomod_choices = {};
       emit addModAccepted(import_mod_info_.app_id, import_mod_info_);
     }
     else

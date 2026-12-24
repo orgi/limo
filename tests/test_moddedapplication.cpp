@@ -4,6 +4,7 @@
 #include "test_utils.h"
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_vector.hpp>
+#include <fstream>
 #include <iostream>
 #include <ranges>
 
@@ -248,4 +249,76 @@ TEST_CASE("Mods are uninstalled", "[app]")
   REQUIRE_THAT(app.getLoadorder(1),
                Catch::Matchers::Equals(std::vector<std::tuple<int, bool>>{ { 1, true } }));
   verifyDirsAreEqual(DATA_DIR / "staging", DATA_DIR / "target" / "remove" / "version");
+}
+
+TEST_CASE("Fomod choices are remembered", "[app]")
+{
+  resetStagingDir();
+  // Creates an extracted fomod with the given module name
+  auto make_fomod = [](const std::string& module_name)
+  {
+    const sfs::path path = DATA_DIR / "staging" / "source" / module_name;
+    sfs::create_directories(path / "fomod");
+    std::ofstream(path / "file") << "data";
+    std::ofstream(path / "fomod" / "ModuleConfig.xml")
+      << "<config><moduleName>" << module_name << "</moduleName></config>";
+    return path;
+  };
+  auto make_info = [&](const std::string& module_name, long remote_mod_id, bool selected)
+  {
+    ImportModInfo info;
+    info.name = module_name;
+    info.version = "1.0";
+    info.installer = Installer::FOMODINSTALLER;
+    info.installer_flags = INSTALLER_FLAGS;
+    info.current_path = make_fomod(module_name);
+    info.files = { { "file", "file" } };
+    info.remote_mod_id = remote_mod_id;
+    info.fomod_choices.module_name = module_name;
+    info.fomod_choices.steps = { { "step", 0, { { "group", { { "plugin", selected } } } } } };
+    return info;
+  };
+  auto is_selected = [](const fomod::Choices& choices)
+  { return choices.steps.at(0).groups.at(0).plugins.at(0).second; };
+
+  ModdedApplication app(DATA_DIR / "staging", "test");
+  REQUIRE(app.getFomodChoices(make_info("mod", 1, true)).steps.empty());
+  app.installMod(make_info("mod", 1, true));
+  REQUIRE(is_selected(app.getFomodChoices(make_info("mod", 1, false))));
+
+  SECTION("After restart")
+  {
+    ModdedApplication new_app(DATA_DIR / "staging", "test");
+    REQUIRE(is_selected(new_app.getFomodChoices(make_info("mod", 1, false))));
+  }
+  SECTION("After uninstallation")
+  {
+    app.uninstallMods({ 0 });
+    REQUIRE(app.getModInfo().empty());
+    REQUIRE(is_selected(app.getFomodChoices(make_info("mod", 1, false))));
+  }
+  SECTION("Other mods are not affected")
+  {
+    REQUIRE(app.getFomodChoices(make_info("mod", 2, false)).steps.empty());
+    REQUIRE(app.getFomodChoices(make_info("other", 2, false)).steps.empty());
+    REQUIRE(app.getFomodChoices(make_info("other", -1, false)).steps.empty());
+  }
+  SECTION("Module was renamed in an update")
+  REQUIRE(is_selected(app.getFomodChoices(make_info("mod v2", 1, false))));
+  SECTION("Newest choices are used after replacing a mod from a local file")
+  {
+    auto info = make_info("mod", -1, false);
+    info.replace_mod = true;
+    info.target_group_id = 0;
+    app.installMod(info);
+    const auto choices = app.getFomodChoices(make_info("mod", 1, true));
+    REQUIRE_FALSE(is_selected(choices));
+    REQUIRE(choices.remote_mod_id == 1);
+  }
+  SECTION("Not a fomod")
+  {
+    auto info = make_info("mod", 1, true);
+    sfs::remove_all(info.current_path / "fomod");
+    REQUIRE(app.getFomodChoices(info).steps.empty());
+  }
 }

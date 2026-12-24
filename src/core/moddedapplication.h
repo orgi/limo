@@ -450,6 +450,13 @@ public:
   /*! \brief Performs a cleanup for the previous installation. */
   void cleanupFailedInstallation();
   /*!
+   * \brief Finds the choices made when a fomod, or a different version of it, was last installed.
+   * This also works if that mod has since been uninstalled.
+   * \param info Contains the path to the extracted mod and its remote mod id.
+   * \return The choices. These are empty if the mod is not a fomod or if it is not known.
+   */
+  fomod::Choices getFomodChoices(const ImportModInfo& info) const;
+  /*!
    * \brief Sets the callback function used to inform about the current task's progress.
    * \param progress_callback The function.
    */
@@ -678,6 +685,11 @@ private:
   std::vector<int> active_group_members_;
   /*! \brief Maps mods to the installer used during their installation. */
   std::map<int, std::string> installer_map_;
+  /*!
+   * \brief Choices made for every installed fomod, sorted by time of installation. These are kept
+   * when a mod is uninstalled.
+   */
+  std::vector<fomod::Choices> fomod_choices_;
   /*! \brief Path to this applications icon. */
   std::filesystem::path icon_path_;
   /*! \brief Callback for logging. */
@@ -755,6 +767,12 @@ private:
    * \param info Contains all data needed to install the mod.
    */
   void replaceMod(const ImportModInfo& info);
+  /*!
+   * \brief Stores the choices made during the installation of a fomod. Overwrites older choices
+   * for the same fomod. Does nothing if the mod is not a fomod.
+   * \param info Contains the choices.
+   */
+  void updateFomodChoices(const ImportModInfo& info);
   /*! \brief Updates manual_tag_map_ with the information contained in manual_tags_. */
   void updateManualTagMap();
   /*! \brief Updates auto_tag_map_ with the information contained in auto_tags_. */

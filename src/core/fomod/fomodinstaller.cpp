@@ -3,12 +3,44 @@
 #include "../pathutils.h"
 #include <algorithm>
 #include <format>
+#include <functional>
 #include <ranges>
 #include <regex>
 
 using namespace fomod;
 namespace sfs = std::filesystem;
 namespace pu = path_utils;
+
+namespace
+{
+/*!
+ * \brief Names are not always unique in a fomod. This counts how many elements with the same name
+ * precede the element at the given index.
+ */
+template<typename T, typename Proj>
+int getOccurrence(const std::vector<T>& elements, int index, Proj name)
+{
+  return std::ranges::count(elements.begin(),
+                            elements.begin() + index,
+                            std::invoke(name, elements[index]),
+                            name);
+}
+
+/*! \brief Finds the element for which name and result of \ref getOccurrence match. */
+template<typename T, typename Proj>
+const T* findOccurrence(const std::vector<T>& elements,
+                        const std::string& target_name,
+                        int occurrence,
+                        Proj name)
+{
+  for(const auto& element : elements)
+  {
+    if(std::invoke(name, element) == target_name && occurrence-- == 0)
+      return &element;
+  }
+  return nullptr;
+}
+}
 
 
 void FomodInstaller::init(const sfs::path& config_file,
@@ -25,6 +57,7 @@ void FomodInstaller::init(const sfs::path& config_file,
   steps_.clear();
   flags_.clear();
   prev_selections_.clear();
+  prev_steps_.clear();
   target_path_ = target_path;
   if(sfs::is_directory(config_file))
   {
@@ -59,7 +92,10 @@ std::optional<InstallStep> FomodInstaller::step(const std::vector<std::vector<bo
           plugin.updateType(target_path_, flags_, version_eval_fun_, fomm_eval_fun_);
       }
       if(cur_step_ > -1)
+      {
         prev_selections_.push_back(selection);
+        prev_steps_.push_back(cur_step_);
+      }
       cur_step_ = i;
       return steps_[i];
     }
@@ -86,11 +122,13 @@ std::optional<std::pair<std::vector<std::vector<bool>>, InstallStep>> FomodInsta
     cur_step_ = -1;
     auto old_selection = prev_selections_[0];
     prev_selections_.clear();
+    prev_steps_.clear();
     return { { old_selection, *step() } };
   }
   cur_step_ = -1;
   auto old_selections = prev_selections_;
   prev_selections_.clear();
+  prev_steps_.clear();
   step();
   for(int i = 0; i < old_selections.size() - 2; i++)
     step(old_selections[i]);
@@ -142,6 +180,110 @@ std::pair<std::string, std::string> FomodInstaller::getMetaData(const sfs::path&
   auto [dir_name, file_name] = getFomodPath(path, "info.xml");
   doc.load_file((path / dir_name / file_name).c_str());
   return { doc.child("fomod").child_value("Name"), doc.child("fomod").child_value("Version") };
+}
+
+std::string FomodInstaller::getModuleName(const sfs::path& path)
+{
+  pugi::xml_document doc;
+  auto [dir_name, file_name] = getFomodPath(path);
+  doc.load_file((path / dir_name / file_name).c_str());
+  return doc.child("config").child_value("moduleName");
+}
+
+Choices FomodInstaller::getChoices(const std::vector<std::vector<bool>>& selection) const
+{
+  Choices choices;
+  choices.module_name = config_.child_value("moduleName");
+  auto add_step = [this, &choices](int step_idx, const std::vector<std::vector<bool>>& selection)
+  {
+    const auto& step = steps_[step_idx];
+    Choices::Step step_choices{ step.name,
+                                getOccurrence(steps_, step_idx, &InstallStep::name),
+                                {} };
+    for(int group_idx = 0; group_idx < step.groups.size() && group_idx < selection.size();
+        group_idx++)
+    {
+      const auto& group = step.groups[group_idx];
+      Choices::Group group_choices{ group.name, {} };
+      for(int i = 0; i < group.plugins.size() && i < selection[group_idx].size(); i++)
+        group_choices.plugins.emplace_back(group.plugins[i].name, selection[group_idx][i]);
+      step_choices.groups.push_back(group_choices);
+    }
+    choices.steps.push_back(step_choices);
+  };
+  for(int i = 0; i < prev_steps_.size(); i++)
+    add_step(prev_steps_[i], prev_selections_[i]);
+  if(cur_step_ > -1)
+    add_step(cur_step_, selection);
+  return choices;
+}
+
+std::vector<std::vector<bool>> FomodInstaller::getPreviousSelection(const Choices& choices) const
+{
+  if(cur_step_ < 0)
+    return {};
+  const auto& step = steps_[cur_step_];
+  const int occurrence = getOccurrence(steps_, cur_step_, &InstallStep::name);
+  const auto old_step =
+    std::ranges::find_if(choices.steps,
+                         [&step, occurrence](const Choices::Step& other)
+                         { return other.name == step.name && other.occurrence == occurrence; });
+  if(old_step == choices.steps.end())
+    return {};
+
+  std::vector<std::vector<bool>> selection;
+  for(int i = 0; i < step.groups.size(); i++)
+  {
+    const auto old_group = findOccurrence(old_step->groups,
+                                          step.groups[i].name,
+                                          getOccurrence(step.groups, i, &PluginGroup::name),
+                                          &Choices::Group::name);
+    selection.push_back(
+      getPreviousGroupSelection(step.groups[i], old_group ? *old_group : Choices::Group{}));
+  }
+  return selection;
+}
+
+std::vector<bool> FomodInstaller::getPreviousGroupSelection(const PluginGroup& group,
+                                                            const Choices::Group& old_group)
+{
+  using PluginChoice = std::pair<std::string, bool>;
+  const bool is_exclusive =
+    group.type == PluginGroup::exactly_one || group.type == PluginGroup::at_most_one;
+  std::vector<bool> default_selection;
+  std::vector<bool> selection;
+  bool has_required = false;
+  for(int i = 0; i < group.plugins.size(); i++)
+  {
+    const auto& plugin = group.plugins[i];
+    const bool is_required = plugin.type == PluginType::required;
+    const bool is_default = is_required || plugin.type == PluginType::recommended;
+    const auto old_plugin = findOccurrence(old_group.plugins,
+                                           plugin.name,
+                                           getOccurrence(group.plugins, i, &Plugin::name),
+                                           &PluginChoice::first);
+    has_required |= is_required;
+    default_selection.push_back(is_default);
+    if(is_required || group.type == PluginGroup::all)
+      selection.push_back(true);
+    else if(plugin.type == PluginType::not_usable)
+      selection.push_back(false);
+    else if(old_plugin)
+      selection.push_back(old_plugin->second);
+    else
+      selection.push_back(is_default && !is_exclusive);
+  }
+  if(!is_exclusive)
+    return selection;
+
+  // At most one plugin can be selected here. Use the defaults if the old choice is not possible.
+  const bool none_was_selected = group.type == PluginGroup::at_most_one &&
+                                 !old_group.plugins.empty() &&
+                                 std::ranges::none_of(old_group.plugins, &PluginChoice::second);
+  const auto num_selected = std::ranges::count(selection, true);
+  if(!has_required && (num_selected == 1 || none_was_selected))
+    return selection;
+  return default_selection;
 }
 
 std::vector<std::pair<sfs::path, sfs::path>> FomodInstaller::getInstallationFiles(

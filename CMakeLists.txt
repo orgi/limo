@@ -119,6 +119,8 @@ set(CORE_SOURCES
         src/core/editprofileinfo.h
         src/core/externalchangesinfo.h
         src/core/filechangechoices.h
+        src/core/fomod/choices.cpp
+        src/core/fomod/choices.h
         src/core/fomod/dependency.cpp
         src/core/fomod/dependency.h
         src/core/fomod/file.h
