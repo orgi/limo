@@ -6,7 +6,6 @@
 #pragma once
 
 #include "fomod/choices.h"
-#include <chrono>
 #include <filesystem>
 #include <string>
 
@@ -70,9 +69,6 @@ struct ImportModInfo
   std::filesystem::path target_path;
   /*! \brief Current location of the mod on disk. */
   std::filesystem::path current_path;
-  /*! \brief Time at which this object was added to the queue. Used for sorting. */
-  std::chrono::time_point<std::chrono::high_resolution_clock> queue_time =
-    std::chrono::high_resolution_clock::now();
   /*! \brief If this is not empty: Use this as mod version. */
   std::string version_overwrite = "";
   /*! \brief If this is not empty: Use this as mod name. */
@@ -100,16 +96,4 @@ struct ImportModInfo
   std::string name;
   /*! \brief Version of the new mod. */
   std::string version;
-
-  /*!
-   * \brief Compares with another ImportModInfo object by their action_type.
-   * \param other Object to compare to.
-   * \return True if only this object has action_type extract, else false.
-   */
-  bool operator<(const ImportModInfo& other) const
-  {
-    if(action_type == other.action_type)
-      return queue_time > other.queue_time;
-    return action_type < other.action_type;
-  }
 };

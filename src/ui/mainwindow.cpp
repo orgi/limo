@@ -78,11 +78,15 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
   setupMenus();
   setupDialogs();
   setupFilters();
+  downloader_ = new Downloader();
   setupConnections();
   app_manager_->init();
   worker_thread_ = new QThread(this);
   app_manager_->moveToThread(worker_thread_);
   worker_thread_->start();
+  download_thread_ = new QThread(this);
+  downloader_->moveToThread(download_thread_);
+  download_thread_->start();
   loadSettings();
   setTabWidgetStyleSheet();
   setupIcons();
@@ -94,13 +98,19 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
 
 MainWindow::~MainWindow()
 {
+  downloader_->cancelDownload();
+  download_thread_->quit();
   worker_thread_->quit();
-  worker_thread_->wait(5000);
-  if(worker_thread_->isRunning())
-    worker_thread_->terminate();
-  delete worker_thread_;
+  for(auto thread : { download_thread_, worker_thread_ })
+  {
+    thread->wait(5000);
+    if(thread->isRunning())
+      thread->terminate();
+    delete thread;
+  }
   delete ui;
   delete app_manager_;
+  delete downloader_;
 }
 
 void MainWindow::closeEvent(QCloseEvent* event)
@@ -143,7 +153,7 @@ void MainWindow::setCmdArgument(std::string argument)
     info.app_id = currentApp();
     info.action_type = ImportModInfo::download;
     info.remote_request_url = argument;
-    mod_import_queue_.push(info);
+    queueDownload(info);
   }
   else
     Log::warning("Ignoring unsupported download link: \"" + argument + "\"");
@@ -343,7 +353,7 @@ void MainWindow::setupConnections()
   connect(app_manager_, &ApplicationManager::scrollLists,
           this, &MainWindow::onScrollLists);
   connect(app_manager_, &ApplicationManager::updateProgress,
-          this, &MainWindow::updateProgress);
+          progress_bar_, &TaskProgressBar::updateProgress);
   connect(this, &MainWindow::uninstallGroupMembers,
           app_manager_, &ApplicationManager::uninstallGroupMembers);
   connect(add_app_dialog_.get(), &AddModDialog::finished,
@@ -380,12 +390,14 @@ void MainWindow::setupConnections()
           app_manager_, &ApplicationManager::getNexusPage);
   connect(app_manager_, &ApplicationManager::sendNexusPage,
           this, &MainWindow::onGetNexusPage);
-  connect(this, &MainWindow::downloadMod,
-          app_manager_, &ApplicationManager::downloadMod);
-  connect(app_manager_, &ApplicationManager::downloadComplete,
+  connect(downloader_, &Downloader::downloadComplete,
           this, &MainWindow::onDownloadComplete);
-  connect(app_manager_, &ApplicationManager::downloadFailed,
+  connect(downloader_, &Downloader::downloadFailed,
           this, &MainWindow::onDownloadFailed);
+  connect(downloader_, &Downloader::updateProgress,
+          download_progress_bar_, &TaskProgressBar::updateProgress);
+  connect(downloader_, &Downloader::logMessage,
+          this, &MainWindow::onReceiveLogMessage);
   connect(this, &MainWindow::checkForModUpdates,
           app_manager_, &ApplicationManager::checkForModUpdates);
   connect(this, &MainWindow::checkModsForUpdates,
@@ -861,32 +873,76 @@ void MainWindow::showEditDeployerDialog(int deployer)
   add_deployer_dialog_->show();
 }
 
-void MainWindow::importMod()
+void MainWindow::queueDownload(const ImportModInfo& info)
 {
-  if(!is_initialized_ || import_in_progress_ || mod_import_queue_.empty())
-    return;
-
-  const ImportModInfo info = mod_import_queue_.top();
-  mod_import_queue_.pop();
-  import_in_progress_ = true;
-  setBusyStatus(true);
-  if(info.action_type == ImportModInfo::download)
+  if(is_initialized_ && (info.app_id < 0 || info.app_id >= staging_dirs_.size()))
   {
-    if(!initNexusApiKey())
-    {
-      finishImport();
-      return;
-    }
-    setStatusMessage("Downloading mod");
-    emit downloadMod(info);
+    onReceiveError("Error", "An application has to be added before mods can be downloaded.");
+    return;
   }
-  else
-    extractMod(info);
+  download_queue_.push_back(info);
+  updateImportStatus();
+  startNextDownload();
 }
 
-void MainWindow::extractMod(const ImportModInfo& info)
+void MainWindow::startNextDownload()
 {
+  if(!is_initialized_ || download_in_progress_ || download_queue_.empty())
+    return;
+
+  // Set this first, because initNexusApiKey can show a dialog.
+  download_in_progress_ = true;
+  if(!initNexusApiKey())
+  {
+    Log::warning(std::format("Canceled {} download{}, because there is no NexusMods API key.",
+                             download_queue_.size(),
+                             download_queue_.size() == 1 ? "" : "s"));
+    download_queue_.clear();
+    finishDownload();
+    return;
+  }
+  ImportModInfo info = download_queue_.front();
+  download_queue_.pop_front();
+  info.target_path = staging_dirs_[info.app_id].toStdString();
+  info.target_path /= ModdedApplication::DOWNLOAD_DIR;
+  setStatusMessage("Downloading mod", 3000);
+  download_progress_bar_->setTaskRunning(true);
+  downloader_->startDownload(info);
+}
+
+void MainWindow::finishDownload()
+{
+  download_in_progress_ = false;
+  download_progress_bar_->setTaskRunning(false);
+  updateImportStatus();
+  startNextDownload();
+}
+
+void MainWindow::queueImport(const ImportModInfo& info)
+{
+  mod_import_queue_.push_back(info);
+  updateImportStatus();
+  importMod();
+}
+
+void MainWindow::importMod()
+{
+  if(!is_initialized_ || import_in_progress_ || is_busy_ || !app_data_is_current_)
+    return;
+  const auto iter = str::find(mod_import_queue_, currentApp(), &ImportModInfo::app_id);
+  if(iter == mod_import_queue_.end())
+    return;
+
+  ImportModInfo info = *iter;
+  mod_import_queue_.erase(iter);
+  import_in_progress_ = true;
+  // The installation dialog uses data of the current app.
+  ui->app_selection_box->setEnabled(false);
+  updateImportStatus();
   setBusyStatus(true);
+
+  info.target_path = staging_dirs_[info.app_id].toStdString();
+  info.target_path /= temp_dir_.toStdString();
   try
   {
     std::filesystem::remove_all(info.target_path);
@@ -907,8 +963,37 @@ void MainWindow::extractMod(const ImportModInfo& info)
 void MainWindow::finishImport()
 {
   import_in_progress_ = false;
+  ui->app_selection_box->setEnabled(true);
   setBusyStatus(false);
-  importMod();
+}
+
+void MainWindow::updateImportStatus()
+{
+  QStringList status;
+  if(const int num_downloads = download_queue_.size() + download_in_progress_; num_downloads > 0)
+    status << QString("Downloads: %1").arg(num_downloads);
+  if(!mod_import_queue_.empty())
+  {
+    status << QString("Ready to install: %1").arg(mod_import_queue_.size());
+    const int num_current = str::count(mod_import_queue_, currentApp(), &ImportModInfo::app_id);
+    if(const int num_other = mod_import_queue_.size() - num_current; num_other > 0)
+      status.back() += QString(" (%1 for other applications)").arg(num_other);
+  }
+  import_status_label_->setText(status.join(", "));
+  import_status_label_->setVisible(!status.isEmpty());
+}
+
+bool MainWindow::checkIfAppsCanBeModified()
+{
+  if(download_queue_.empty() && !download_in_progress_ && mod_import_queue_.empty())
+    return true;
+  QMessageBox box(QMessageBox::Information,
+                  "Pending mods",
+                  "Applications can not be edited or removed while there are mods being downloaded "
+                  "or waiting to be installed.",
+                  QMessageBox::Ok);
+  box.exec();
+  return false;
 }
 
 void MainWindow::setBusyStatus(bool busy, bool show_progress_bar, bool disable_app_launch)
@@ -919,18 +1004,15 @@ void MainWindow::setBusyStatus(bool busy, bool show_progress_bar, bool disable_a
   enableModifyProfiles(!busy);
 
   if(show_progress_bar | !busy)
-  {
-    received_progress_ = false;
-    last_progress_ = 0.0f;
-    last_progress_update_time_ = std::chrono::high_resolution_clock::now();
-    progress_bar_->setEnabled(busy);
-    progress_bar_->setVisible(busy);
-    progress_bar_->setMaximum(0);
-    progress_bar_->setMinimum(0);
-  }
+    progress_bar_->setTaskRunning(busy);
 
   if(disable_app_launch | !busy)
     run_app_action_->setEnabled(!busy);
+
+  is_busy_ = busy;
+  // Mods which were added or downloaded in the meantime can now be imported.
+  if(!busy)
+    QMetaObject::invokeMethod(this, &MainWindow::importMod, Qt::QueuedConnection);
 }
 
 int MainWindow::getColumnIndex(QTableWidget* table, QString col_name)
@@ -1471,11 +1553,8 @@ void MainWindow::onModAdded(QList<QUrl> paths)
     info.app_id = currentApp();
     info.action_type = ImportModInfo::extract;
     info.local_source = url.path().toStdString();
-    info.target_path = ui->info_sdir_label->text().toStdString();
-    info.target_path /= temp_dir_.toStdString();
-    mod_import_queue_.push(info);
+    queueImport(info);
   }
-  importMod();
 }
 
 void MainWindow::onAddModDialogAccept(int app_id, ImportModInfo info)
@@ -1500,16 +1579,10 @@ void MainWindow::onGetModInfo(std::vector<ModInfo> mod_info)
   if(!is_initialized_)
   {
     is_initialized_ = true;
-    // Mods requested during startup were queued before the current app was known.
-    std::priority_queue<ImportModInfo> queue;
-    for(; !mod_import_queue_.empty(); mod_import_queue_.pop())
-    {
-      ImportModInfo info = mod_import_queue_.top();
+    // Downloads requested during startup were queued before the current app was known.
+    for(auto& info : download_queue_)
       info.app_id = currentApp();
-      queue.push(info);
-    }
-    mod_import_queue_ = std::move(queue);
-    importMod();
+    startNextDownload();
   }
 }
 
@@ -1606,8 +1679,13 @@ void MainWindow::onAddDeployerDialogComplete(EditDeployerInfo info, int app_id)
     emit getDeployerNames(app_id, true);
 }
 
-void MainWindow::onGetApplicationNames(QStringList names, QStringList icon_paths, bool is_new)
+void MainWindow::onGetApplicationNames(QStringList names,
+                                       QStringList icon_paths,
+                                       QStringList staging_dirs,
+                                       bool is_new)
 {
+  staging_dirs_ = staging_dirs;
+  app_data_is_current_ = false;
   initUiWithoutApps(!names.isEmpty());
   if(names.isEmpty())
   {
@@ -1936,6 +2014,14 @@ void MainWindow::onGetAppInfo(AppInfo app_info)
   ignore_tool_changes_ = false;
 
   initRootLevelConditions();
+
+  // This is the last part of every update. The data could still belong to a previously selected app.
+  if(currentApp() >= 0 && currentApp() < staging_dirs_.size() &&
+     staging_dirs_[currentApp()] == app_info.staging_dir.c_str())
+  {
+    app_data_is_current_ = true;
+    importMod();
+  }
 }
 
 void MainWindow::onApplicationEdited(EditApplicationInfo info, int app_id)
@@ -2042,14 +2128,15 @@ void MainWindow::onModAddedToGroup(int mod_id, int target_id)
 void MainWindow::onAddModAborted(QString temp_dir)
 {
   Log::info("Mod installation aborted");
-  if(!mod_import_queue_.empty())
+  const int num_pending = download_queue_.size() + download_in_progress_ + mod_import_queue_.size();
+  if(num_pending > 0)
   {
     QMessageBox box;
-    if(mod_import_queue_.size() > 1)
+    if(num_pending > 1)
     {
       box.setText(
         std::format("There are {} mod import actions pending. Do you want to cancel them?",
-                    mod_import_queue_.size())
+                    num_pending)
           .c_str());
       box.setWindowTitle("Additional Imports");
     }
@@ -2059,9 +2146,18 @@ void MainWindow::onAddModAborted(QString temp_dir)
       box.setWindowTitle("Additional Import");
     }
     box.setStandardButtons(QMessageBox::Yes | QMessageBox::No);
+    box.setDefaultButton(QMessageBox::No);
     int answer = box.exec();
     if(answer == QMessageBox::Yes)
-      mod_import_queue_ = std::priority_queue<ImportModInfo>();
+    {
+      for(const auto& info : mod_import_queue_)
+        Log::info("Canceled import of '" + info.local_source.string() + "'");
+      mod_import_queue_.clear();
+      download_queue_.clear();
+      if(download_in_progress_)
+        downloader_->cancelDownload();
+      updateImportStatus();
+    }
   }
 
   // The next import extracts to the same directory, so this has to happen before it is started.
@@ -2221,10 +2317,7 @@ void MainWindow::resizeDeployerListColumns()
 
 void MainWindow::setupProgressBar()
 {
-  progress_bar_ = new QProgressBar();
-  progress_bar_->setMaximum(0);
-  progress_bar_->setMinimum(0);
-  progress_bar_->setValue(0);
+  progress_bar_ = new TaskProgressBar();
   auto container = new QWidget();
   auto layout = new QHBoxLayout();
   layout->insertSpacing(0, 375);
@@ -2235,7 +2328,18 @@ void MainWindow::setupProgressBar()
   container->setLayout(layout);
   container->setMaximumHeight(15);
   ui->statusbar->insertPermanentWidget(0, container);
-  progress_bar_->setVisible(false);
+
+  import_status_label_ = new QLabel();
+  import_status_label_->setVisible(false);
+  ui->statusbar->insertPermanentWidget(1, import_status_label_);
+  download_progress_bar_ = new TaskProgressBar();
+  download_progress_bar_->setMaximumHeight(15);
+  download_progress_bar_->setToolTip("Progress of the current download");
+  ui->statusbar->insertPermanentWidget(2, download_progress_bar_);
+
+  download_error_box_ =
+    new QMessageBox(QMessageBox::Critical, "Download failed", "", QMessageBox::Ok, this);
+  download_error_box_->setModal(false);
 }
 
 void MainWindow::setupFilters()
@@ -2304,6 +2408,8 @@ void MainWindow::onAddAppButtonClicked()
 
 void MainWindow::on_app_selection_box_currentIndexChanged(int index)
 {
+  app_data_is_current_ = false;
+  updateImportStatus();
   mod_list_proxy_->removeFilter(ModListProxyModel::filter_tags);
   deployer_list_proxy_->removeFilter(DeployerListProxyModel::filter_tags);
   emit getDeployerNames(currentApp(), false);
@@ -2370,7 +2476,7 @@ void MainWindow::onRemoveDeployerButtonClicked()
 
 void MainWindow::onRemoveAppButtonClicked()
 {
-  if(currentApp() == -1)
+  if(currentApp() == -1 || !checkIfAppsCanBeModified())
     return;
   message_box_->setText("Are you sure you want to remove \"" +
                         ui->app_selection_box->currentText() + "\"?");
@@ -2497,6 +2603,8 @@ void MainWindow::onLaunchAppButtonClicked()
 
 void MainWindow::on_edit_app_button_clicked()
 {
+  if(!checkIfAppsCanBeModified())
+    return;
   add_app_dialog_->setEditMode(ui->info_name_label->text(),
                                ui->info_version_label->text(),
                                ui->info_sdir_label->text(),
@@ -2904,49 +3012,6 @@ void MainWindow::onScrollLists()
                               QAbstractItemView::PositionAtCenter);
 }
 
-void MainWindow::updateProgress(float progress)
-{
-  if(!received_progress_)
-  {
-    const auto now = std::chrono::high_resolution_clock::now();
-    const long duration_ms =
-      std::chrono::duration_cast<std::chrono::milliseconds>(now - last_progress_update_time_)
-        .count();
-    if(duration_ms > 100)
-      last_progress_update_time_ = now;
-    received_progress_ = true;
-  }
-  progress_bar_->setMaximum(100);
-  progress_bar_->setMinimum(0);
-  progress_bar_->setValue(static_cast<int>(progress * 100));
-  if(progress - last_progress_ >= 0.01f)
-  {
-    const auto now = std::chrono::high_resolution_clock::now();
-    const long msecs_elapsed =
-      std::chrono::duration_cast<std::chrono::milliseconds>(now - last_progress_update_time_)
-        .count();
-    const int remaining_sec =
-      (static_cast<double>(msecs_elapsed) * static_cast<double>((1.0 - progress) / progress)) /
-      1000.0;
-    const int hours = remaining_sec / 3600;
-    const int minutes = (remaining_sec / 60) % 60;
-    const int seconds = remaining_sec % 60;
-    QString duration_str = "";
-    if(hours > 0)
-      duration_str.append(QString::number(hours) + "h ");
-    if(minutes > 0 || hours > 0)
-      duration_str.append(QString::number(minutes) + "m ");
-    if(remaining_sec > 0)
-    {
-      duration_str.append(QString::number(seconds) + "s");
-      progress_bar_->setFormat("%p% - " + duration_str);
-    }
-    else
-      progress_bar_->resetFormat();
-    last_progress_ = progress;
-  }
-}
-
 void MainWindow::on_actionRemove_Mods_triggered()
 {
   const auto mod_ids = ui->mod_list->getSelectedModIds();
@@ -3246,8 +3311,7 @@ void MainWindow::onReceiveIpcMessage(QString message)
     info.app_id = currentApp();
     info.action_type = ImportModInfo::download;
     info.remote_request_url = message.toStdString();
-    mod_import_queue_.push(info);
-    importMod();
+    queueDownload(info);
   }
   else
     Log::warning("Ignoring unsupported download link: \"" + message_str + "\"");
@@ -3255,11 +3319,16 @@ void MainWindow::onReceiveIpcMessage(QString message)
 
 void MainWindow::onDownloadComplete(ImportModInfo info)
 {
-  onCompletedOperations("Download complete");
-  info.action_type = ImportModInfo::extract;
-  info.target_path = ui->info_sdir_label->text().toStdString();
-  info.target_path /= temp_dir_.toStdString();
-  extractMod(info);
+  // The UI could currently be busy with something else, so this must not change its busy status.
+  setStatusMessage("Download complete", 3000);
+  Log::info("Downloaded '" + info.local_source.string() + "'");
+  const bool was_canceled = downloader_->isCanceled();
+  finishDownload();
+  if(!was_canceled)
+  {
+    info.action_type = ImportModInfo::extract;
+    queueImport(info);
+  }
 }
 
 void MainWindow::onModDownloadRequested(int app_id,
@@ -3275,14 +3344,25 @@ void MainWindow::onModDownloadRequested(int app_id,
   info.remote_source = mod_url.toStdString();
   info.target_group_id = mod_id;
   info.version_overwrite = version.toStdString();
-  mod_import_queue_.push(info);
-  importMod();
+  queueDownload(info);
 }
 
-void MainWindow::onDownloadFailed()
+void MainWindow::onDownloadFailed(QString message)
 {
-  onCompletedOperations("Download failed");
-  finishImport();
+  const bool was_canceled = downloader_->isCanceled();
+  finishDownload();
+  if(was_canceled)
+  {
+    setStatusMessage("Download canceled", 3000);
+    Log::info("Download canceled");
+    return;
+  }
+  setStatusMessage("Download failed", 3000);
+  Log::error("Failed to download " + message.toStdString());
+  if(download_error_box_->isVisible())
+    message.prepend(download_error_box_->text() + "\n\n");
+  download_error_box_->setText(message);
+  download_error_box_->show();
 }
 
 void MainWindow::on_actionReinstall_From_Local_triggered()
@@ -3310,12 +3390,9 @@ void MainWindow::on_actionReinstall_From_Local_triggered()
   info.local_source = local_source;
   info.remote_source = remote_source;
   info.target_group_id = mod_id;
-  info.target_path = ui->info_sdir_label->text().toStdString();
-  info.target_path /= temp_dir_.toStdString();
   info.name_overwrite = name;
   info.version_overwrite = version;
-  mod_import_queue_.push(info);
-  importMod();
+  queueImport(info);
 }
 
 void MainWindow::on_check_mod_updates_button_clicked()
@@ -3375,6 +3452,8 @@ void MainWindow::on_actionSuppress_Update_triggered()
 void MainWindow::onModInstallationComplete(bool success)
 {
   onCompletedOperations(success ? "Installation complete" : "Installation failed");
+  // The new mod has to be known when setting up the dialog for the next one.
+  app_data_is_current_ = false;
   finishImport();
 }
 

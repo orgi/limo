@@ -54,6 +54,8 @@ public:
 
   /*! \brief Name of the file used to store this objects internal state. */
   inline static const std::string CONFIG_FILE_NAME = "lmm_mods.json";
+  /*! \brief The subdirectory of the staging directory used to store downloads. */
+  static inline constexpr std::string DOWNLOAD_DIR = "_download";
 
   /*! \brief Deploys mods using all Deployer objects of this application. */
   void deployMods();
@@ -656,9 +658,6 @@ public:
   std::filesystem::path getDownloadDir() const;
 
 private:
-  /*! \brief The subdirectory used to store downloads. */
-  static inline constexpr std::string DOWNLOAD_DIR = "_download";
-
   /*! \brief The name of this application. */
   std::string name_;
   /*! \brief Contains the internal state of this object. */

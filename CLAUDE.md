@@ -41,6 +41,7 @@ doxygen src/lmm_Doxyfile                   # docs
 **UI (`src/ui`)** is Qt Widgets with `.ui` forms (AUTOUIC/AUTOMOC/AUTORCC are on).
 
 - `ApplicationManager` is a `QObject` that owns all `ModdedApplication`s (state in `~/.local/share/linux_mod_manager/lmm_apps.json`). `MainWindow` moves it to a **worker thread**. All interaction goes through signals and slots with `Qt::QueuedConnection`: requests are slots, results come back as signals rather than return values. Exceptions from core are caught by its wrapper and sent back as error signals. Only one instance may exist.
+- `Downloader` fetches mods from NexusMods in a **second worker thread**, one at a time, so downloads continue while mods are being installed. `MainWindow` keeps one queue for downloads and one for installations (`queueDownload`, `queueImport`); a mod is only installed while its app is selected.
 - `IpcServer`/`IpcClient` enforce a single running instance and forward `nxm://` URLs (NexusMods "download with mod manager") from a second launch to the running one.
 - `main.cpp` also has headless CLI modes: `--list` and `--deploy <app> --profile <id>`.
 - Steam game presets live in `steam_app_configs/<STEAM_APP_ID>.json` (deployers + auto tags). They are installed to `<prefix>/share/limo/`, and a local `./steam_app_configs` is used as a fallback when the app isn't a flatpak.

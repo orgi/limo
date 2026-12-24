@@ -21,6 +21,7 @@
 #include "core/importmodinfo.h"
 #include "deployerlistmodel.h"
 #include "deployerlistproxymodel.h"
+#include "downloader.h"
 #include "editmodsourcesdialog.h"
 #include "managemodtagsdialog.h"
 #include "modlistmodel.h"
@@ -30,6 +31,7 @@
 #include "overwritebackupdialog.h"
 #include "settingsdialog.h"
 #include "tablecelldelegate.h"
+#include "taskprogressbar.h"
 #include "ui/changelogdialog.h"
 #include "ui/editautotagsdialog.h"
 #include "ui/editmanualtagsdialog.h"
@@ -47,7 +49,6 @@
 #include <QMainWindow>
 #include <QMessageBox>
 #include <QPlainTextEdit>
-#include <QProgressBar>
 #include <QTableWidget>
 #include <QThread>
 #include <QtCore>
@@ -137,6 +138,10 @@ private:
   ApplicationManager* app_manager_;
   /*! \brief Thread containing the ApplicationManager. */
   QThread* worker_thread_;
+  /*! \brief Handles mod downloads. Runs in a separate thread. */
+  Downloader* downloader_;
+  /*! \brief Thread containing the Downloader. */
+  QThread* download_thread_;
   /*! \brief If true: changes to ui->mod_list will not trigger table updates. */
   bool ignore_table_changes_ = false;
   /*! \brief Indicates whether ui->deployer_list has been initialized. */
@@ -226,16 +231,32 @@ private:
   /*! \brief Stores the index in ui->mod_list of a mod before being added to a group. */
   int last_mod_list_index_ = -1;
   /*!
-   * \brief Contains all queued mods to be downloaded or extracted. Does not contain the mod
-   * which is currently being imported.
+   * \brief Contains all mods waiting to be downloaded. Does not contain the mod which is currently
+   * being downloaded.
    */
-  std::priority_queue<ImportModInfo> mod_import_queue_;
+  std::deque<ImportModInfo> download_queue_;
+  /*! \brief True while a mod is being downloaded. */
+  bool download_in_progress_ = false;
   /*!
-   * \brief True from the start of a mod's download or extraction until it has been installed,
-   * has been aborted or has failed. All imports share one temporary extraction directory, so only
-   * one may be active at a time.
+   * \brief Contains all local or downloaded mods waiting to be extracted and installed. Does not
+   * contain the mod which is currently being imported.
+   */
+  std::deque<ImportModInfo> mod_import_queue_;
+  /*!
+   * \brief True from the start of a mod's extraction until it has been installed, has been aborted
+   * or has failed. All imports share one temporary extraction directory, so only one may be active
+   * at a time.
    */
   bool import_in_progress_ = false;
+  /*! \brief True while the UI is disabled by \ref setBusyStatus. */
+  bool is_busy_ = false;
+  /*! \brief For every application: Path to its staging directory. */
+  QStringList staging_dirs_;
+  /*!
+   * \brief True if the mods, deployers and other data currently shown belong to the current app
+   * and contain the most recently installed mod. Mods are only imported while this is true.
+   */
+  bool app_data_is_current_ = false;
   /*! \brief Last position of the scroll bar for ui->deployer_list */
   int deployer_list_slider_pos_ = 0;
   /*! \brief Last position of the scroll bar for ui->mod_list */
@@ -273,7 +294,13 @@ private:
   /*! \brief Used to display file conflicts. */
   QTableView* conflicts_list_;
   /*! \brief Progress bar shown in the status bar. */
-  QProgressBar* progress_bar_;
+  TaskProgressBar* progress_bar_;
+  /*! \brief Shows the progress of the current download in the status bar. */
+  TaskProgressBar* download_progress_bar_;
+  /*! \brief Shows the number of pending downloads and installations in the status bar. */
+  QLabel* import_status_label_;
+  /*! \brief Lists all failed downloads. Does not block the UI or other downloads. */
+  QMessageBox* download_error_box_;
   /*!
    *  \brief Maps the names of all manual tags for the current app to the number of mods with that
    * tag.
@@ -306,12 +333,6 @@ private:
   bool show_log_on_warning_ = false;
   /*! \brief QLocalServer wrapper used for communication with other instances of Limo. */
   std::unique_ptr<IpcServer> ipc_server_;
-  /*! \brief Timestamp representing the last time the progress bar has been updated. */
-  std::chrono::time_point<std::chrono::high_resolution_clock> last_progress_update_time_;
-  /*! \brief The last progress state. */
-  float last_progress_;
-  /*! \brief Tracks whether a progress signals has been received since the last busy action started. */
-  bool received_progress_ = false;
   /*! \brief If true: Print debug messages. */
   bool debug_mode_ = false;
   /*! \brief Indicates if Limo is running as a flatpak. */
@@ -381,20 +402,44 @@ private:
    */
   void showEditDeployerDialog(int deployer);
   /*!
-   * \brief Extracts or downloads the next mod in \ref mod_import_queue_. Does nothing if the queue
-   * is empty, if another import is still in progress or if no app has been loaded yet.
+   * \brief Adds the given mod to the \ref download_queue_.
+   * \param info Contains all data needed to download the mod.
+   */
+  void queueDownload(const ImportModInfo& info);
+  /*!
+   * \brief Downloads the next mod in \ref download_queue_. Does nothing if the queue is empty, if
+   * another download is still in progress or if no app has been loaded yet.
+   */
+  void startNextDownload();
+  /*!
+   * \brief Marks the current download as finished and starts the next one, if there is any.
+   */
+  void finishDownload();
+  /*!
+   * \brief Adds the given mod to the \ref mod_import_queue_.
+   * \param info Contains all data needed to extract the mod.
+   */
+  void queueImport(const ImportModInfo& info);
+  /*!
+   * \brief Extracts the next mod for the current app in \ref mod_import_queue_. Mods for other
+   * apps remain in the queue until their app is selected. Does nothing if there is no such mod, if
+   * another import or operation is still in progress or if the current app has not been loaded yet.
    */
   void importMod();
   /*!
-   * \brief Clears the temporary extraction directory, then begins extraction of the given mod.
-   * Must only be called for the import which is currently in progress.
-   * \param info Contains all data needed to extract the mod archive.
-   */
-  void extractMod(const ImportModInfo& info);
-  /*!
-   * \brief Marks the current import as finished and starts the next one, if there is any.
+   * \brief Marks the current import as finished. This causes the next one to be started, if there
+   * is any.
    */
   void finishImport();
+  /*! \brief Updates the status bar with the number of pending downloads and installations. */
+  void updateImportStatus();
+  /*!
+   * \brief Checks if apps can be edited or removed. This is not possible while there are pending
+   * downloads or installations, since these depend on the index and staging directory of an app.
+   * Informs the user if that is the case.
+   * \return True if apps can be modified.
+   */
+  bool checkIfAppsCanBeModified();
   /*!
    * \brief Sets the visibility status of the progress bar and disabled various UI elements while
    * the \ref ApplicationManager is busy.
@@ -545,9 +590,13 @@ public slots:
    * \brief Updates the application combo box with new ModdedApplication names.
    * \param names The new names.
    * \param icon_paths Paths to application icons.
+   * \param staging_dirs Paths to the staging directories.
    * \param is_new Indicates if this was called after adding a new application.
    */
-  void onGetApplicationNames(QStringList names, QStringList icon_paths, bool is_new);
+  void onGetApplicationNames(QStringList names,
+                             QStringList icon_paths,
+                             QStringList staging_dirs,
+                             bool is_new);
   /*!
    * \brief Updates the Deployer combo box with new deployer names.
    * \param names The new names.
@@ -702,7 +751,7 @@ public slots:
   void resizeModListColumns();
   /*! \brief Resizes the deployer list columns to fit the current contents. */
   void resizeDeployerListColumns();
-  /*! \brief Initializes the progress bar and adds it to the status bar. */
+  /*! \brief Initializes the progress bars and adds them to the status bar. */
   void setupProgressBar();
   /*! \brief Initializes ui elements used to filter lists. */
   void setupFilters();
@@ -865,11 +914,6 @@ private slots:
    */
   void onScrollLists();
   /*!
-   * \brief If progress bar is visible: Update it with the given progress.
-   * \param progress The new progress.
-   */
-  void updateProgress(float progress);
-  /*!
    * \brief Removes all selected mods.
    */
   void on_actionRemove_Mods_triggered();
@@ -992,7 +1036,7 @@ private slots:
    */
   void onReceiveIpcMessage(QString message);
   /*!
-   * \brief Begins extraction of downloaded mod.
+   * \brief Queues the downloaded mod for installation and starts the next download.
    * \param info Contains all relevant data for the extraction process.
    */
   void onDownloadComplete(ImportModInfo info);
@@ -1012,8 +1056,11 @@ private slots:
                               int file_id,
                               QString mod_url,
                               QString version);
-  /*! \brief Cancels installation of the pending mod. */
-  void onDownloadFailed();
+  /*!
+   * \brief Starts the next download and informs the user, unless the download has been canceled.
+   * \param message Describes the error.
+   */
+  void onDownloadFailed(QString message);
   /*! \brief Reinstalls the currently selected mod from the local source. */
   void on_actionReinstall_From_Local_triggered();
   /*! \brief Checks for updates for all mods for the current application. */
@@ -1547,12 +1594,6 @@ signals:
    * \param mod_id Target mod id.
    */
   void getNexusPage(int app_id, int mod_id);
-  /*!
-   * \brief Downloads a mod from remote using the given import info.
-   * \param info Contains either the ImportModInfo::remote_request_url or
-   * ImportModInfo::remote_mod_id and ImportModInfo::remote_file_id.
-   */
-  void downloadMod(ImportModInfo info);
   /*!
    * \brief Checks for available mod updates on NexusMods.
    * \param app_id App for which mod updates are to be checked.
