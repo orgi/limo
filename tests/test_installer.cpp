@@ -1,7 +1,9 @@
 #include "../src/core/installer.h"
 #include "test_utils.h"
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_vector.hpp>
+#include <fstream>
 #include <iostream>
 #include <vector>
 
@@ -11,6 +13,23 @@ TEST_CASE("Files are extracted", "[installer]")
   resetStagingDir();
   Installer::extract(DATA_DIR / "source" / "mod0.tar.gz", DATA_DIR / "staging" / "extract");
   verifyDirsAreEqual(DATA_DIR / "source" / "0", DATA_DIR / "staging" / "extract");
+}
+
+TEST_CASE("Rar archives are detected without file extension", "[installer]")
+{
+  resetStagingDir();
+  // Libarchive can't read this file. The error message shows if the libunrar fallback was used.
+  const std::string rar_data = std::string("Rar!\x1a\x07\0", 7) + std::string(64, '\0');
+  const std::string unrar_error = "Failed to extract RAR archive.";
+  const sfs::path extract_dir = DATA_DIR / "staging" / "extract";
+  for(const std::string name : { "archive.rar", "ff3fb766-e8af-46bb-b064-f3577fb84293" })
+  {
+    std::ofstream(DATA_DIR / "staging" / name, std::ios::binary) << rar_data;
+    REQUIRE_THROWS_WITH(Installer::extract(DATA_DIR / "staging" / name, extract_dir), unrar_error);
+  }
+  std::ofstream(DATA_DIR / "staging" / "not_a_rar.rar", std::ios::binary) << std::string(64, 'x');
+  REQUIRE_THROWS_WITH(Installer::extract(DATA_DIR / "staging" / "not_a_rar.rar", extract_dir),
+                      "Could not open archive file.");
 }
 
 TEST_CASE("Mods are (un)installed", "[installer]")
