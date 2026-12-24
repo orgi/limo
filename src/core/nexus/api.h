@@ -156,7 +156,8 @@ public:
    */
   static bool initModInfo(ImportModInfo& info);
   /*!
-   * \brief Checks whether the given string is a valid NexusMods nxm URL.
+   * \brief Checks whether the given string is a valid NexusMods nxm URL. Additional parameters
+   * after the user id are ignored.
    * \param nxm_url String to check.
    * \return A regex match object for the string containing a group for every datum in the
    * URL. If the URL is invalid: An empty optional.

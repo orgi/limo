@@ -54,3 +54,9 @@ doxygen src/lmm_Doxyfile                   # docs
 
 - Style: 2-space indent, braces on their own line, `snake_case` variables with a trailing `_` for members, `camelCase` methods, Doxygen `/*! \brief ... */` comments on every declaration in headers.
 - Releases touch several files together: `project(... VERSION)` in `CMakeLists.txt`, `install_files/changelogs.json` (shown in the in-app changelog dialog; change `type`: 0 = feature, 1 = change, 2 = fix), and the `<release>` entries in `flatpak/io.github.limo_app.limo.metainfo.xml`.
+
+## Personal Data
+
+Under no circumstances add any personal data or references to local files in any of the changes.
+
+Reason: Limo needs to work on other systems & the developers don't want any of their personal information or local installations exposed.

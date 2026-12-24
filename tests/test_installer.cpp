@@ -22,7 +22,7 @@ TEST_CASE("Rar archives are detected without file extension", "[installer]")
   const std::string rar_data = std::string("Rar!\x1a\x07\0", 7) + std::string(64, '\0');
   const std::string unrar_error = "Failed to extract RAR archive.";
   const sfs::path extract_dir = DATA_DIR / "staging" / "extract";
-  for(const std::string name : { "archive.rar", "ff3fb766-e8af-46bb-b064-f3577fb84293" })
+  for(const std::string name : { "archive.rar", "01234567-89ab-cdef-0123-456789abcdef" })
   {
     std::ofstream(DATA_DIR / "staging" / name, std::ios::binary) << rar_data;
     REQUIRE_THROWS_WITH(Installer::extract(DATA_DIR / "staging" / name, extract_dir), unrar_error);

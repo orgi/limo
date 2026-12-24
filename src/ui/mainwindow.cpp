@@ -141,6 +141,8 @@ void MainWindow::setCmdArgument(std::string argument)
     info.remote_request_url = argument;
     mod_import_queue_.push(info);
   }
+  else
+    Log::warning("Ignoring unsupported download link: \"" + argument + "\"");
 }
 
 void MainWindow::setDebugMode(bool enabled)
@@ -3227,7 +3229,7 @@ void MainWindow::onReceiveIpcMessage(QString message)
     importMod();
   }
   else
-    Log::debug("Unknown IPC message: \"" + message.toStdString() + "\"");
+    Log::warning("Ignoring unsupported download link: \"" + message_str + "\"");
 }
 
 void MainWindow::onDownloadComplete(ImportModInfo info)
