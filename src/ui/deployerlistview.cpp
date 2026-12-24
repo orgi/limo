@@ -34,7 +34,7 @@ void DeployerListView::mouseReleaseEvent(QMouseEvent* event)
   const bool was_in_drag_drop_ = is_in_drag_drop_;
   is_in_drag_drop_ = false;
   setCursor(Qt::ArrowCursor);
-  if(enable_drag_reorder_ && event_row > -1 && was_in_drag_drop_)
+  if(canDragReorder() && event_row > -1 && was_in_drag_drop_)
   {
     int target_row = mouse_in_upper_half_of_row_ ? event_row : event_row + 1;
     if(mouse_down_row_ < target_row)
@@ -78,8 +78,13 @@ void DeployerListView::mouseMoveEvent(QMouseEvent* event)
   if(QGuiApplication::mouseButtons().testFlag(Qt::LeftButton) && enable_drag_reorder_ &&
      mouse_down_row_ != -1)
   {
-    setCursor(Qt::ClosedHandCursor);
-    is_in_drag_drop_ = true;
+    if(canDragReorder())
+    {
+      setCursor(Qt::ClosedHandCursor);
+      is_in_drag_drop_ = true;
+    }
+    else
+      setCursor(Qt::ForbiddenCursor);
   }
   bool mouse_in_upper_half = true;
   if(event->pos().y() > rowViewportPosition(row) + rowHeight(row) / 2)
@@ -95,6 +100,12 @@ void DeployerListView::mouseMoveEvent(QMouseEvent* event)
     }
   }
   updateMouseHoverRow(row);
+}
+
+bool DeployerListView::canDragReorder() const
+{
+  return enable_drag_reorder_ &&
+         static_cast<DeployerListProxyModel*>(model())->isSortedByLoadOrder();
 }
 
 bool DeployerListView::enableDragReorder() const

@@ -113,6 +113,11 @@ public:
    * \param groups For every conflict group: A vector of mod ids belonging to that group.
    */
   void setConflictGroups(const std::vector<std::vector<int>>& groups);
+  /*!
+   * \brief Checks if mods are sorted by their position in the load order.
+   * \return True if sorted by load order in either direction.
+   */
+  bool isSortedByLoadOrder() const;
   /*! \brief Updates the row count label with the current number of rows. */
   void updateRowCountLabel();
   /*!
@@ -131,6 +136,16 @@ public:
    */
   void setFilterString(const QString& filter_string);
 
+protected:
+  /*!
+   * \brief Compares two rows using the current sort column. Rows with equal values are always
+   * sorted by load order, regardless of the sort direction.
+   * \param left Source model index of the first row.
+   * \param right Source model index of the second row.
+   * \return True if left is less than right.
+   */
+  bool lessThan(const QModelIndex& left, const QModelIndex& right) const override;
+
 private:
   /*! \brief Contains the sum of all currently active filter modes. */
   int filter_mode_ = 0;
@@ -145,7 +160,7 @@ private:
   std::map<int, int> conflict_groups_;
   /*! \brief Id of the conflict group that contains mods without conflicts. */
   int no_conflict_group_ = 0;
-  /*! \brief For every displayed row: The text color used. */
+  /*! \brief For every row in the source model: The text color used. */
   std::vector<QBrush> row_text_colors_;
   /*! \brief Used to display to total number of rows. */
   QLabel* row_count_label_;

@@ -32,6 +32,8 @@ QVariant DeployerListModel::headerData(int section, Qt::Orientation orientation,
     }
     if(section == tags_col)
       return QString("Tags");
+    if(section == load_order_col)
+      return QString("Load Order");
   }
   return QVariant();
 }
@@ -43,7 +45,7 @@ int DeployerListModel::rowCount(const QModelIndex& parent) const
 
 int DeployerListModel::columnCount(const QModelIndex& parent) const
 {
-  return 4;
+  return 5;
 }
 
 QVariant DeployerListModel::data(const QModelIndex& index, int role) const
@@ -65,8 +67,13 @@ QVariant DeployerListModel::data(const QModelIndex& index, int role) const
   }
   if(role == Qt::TextAlignmentRole && col == status_col)
     return Qt::AlignCenter;
-  if(role == Qt::DisplayRole)
+  // Enabled mods come first when sorting in ascending order.
+  if(role == sort_role && col == status_col)
+    return std::get<1>(deployer_info_.loadorder[row]) ? 0 : 1;
+  if(role == Qt::DisplayRole || role == sort_role)
   {
+    if(col == load_order_col)
+      return row + 1;
     if(col == status_col)
       return QString(std::get<1>(deployer_info_.loadorder[row]) ? "Enabled" : "Disabled");
     if(col == name_col)

@@ -59,6 +59,13 @@ private:
   /*! \brief Toggles drag and drop support. */
   bool enable_drag_reorder_ = false;
 
+  /*!
+   * \brief Checks if mods can currently be reordered using drag and drop. This is only possible
+   * while they are sorted by load order.
+   * \return True if possible.
+   */
+  bool canDragReorder() const;
+
 signals:
   /*!
    * \brief Signals a mod has been dragged to a new position.

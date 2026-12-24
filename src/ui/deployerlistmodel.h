@@ -32,6 +32,8 @@ public:
   static constexpr int id_col = 2;
   /*! \brief Index of the tags column. */
   static constexpr int tags_col = 3;
+  /*! \brief Index of the load order column. */
+  static constexpr int load_order_col = 4;
 
   /*! \brief Role representing the activation status of a mod. */
   static constexpr int mod_status_role = 300;
@@ -43,6 +45,8 @@ public:
   static constexpr int source_mod_name_role = 303;
   /*! \brief Role representing a list of valid mod actions. */
   static constexpr int valid_mod_actions_role = 304;
+  /*! \brief Role representing the value used to sort a column. */
+  static constexpr int sort_role = 305;
 
   /*!
    * \brief Returns the horizontal header section names and vertical header section indices.

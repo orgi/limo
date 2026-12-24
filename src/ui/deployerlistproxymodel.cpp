@@ -17,7 +17,7 @@ QVariant DeployerListProxyModel::data(const QModelIndex& index, int role) const
 {
   if(role == Qt::ForegroundRole)
   {
-    const int row = index.row();
+    const int row = mapToSource(index).row();
     const int col = index.column();
     if(col == DeployerListModel::status_col)
       return QBrush(QColor(255, 255, 255));
@@ -165,6 +165,21 @@ void DeployerListProxyModel::setConflictGroups(const std::vector<std::vector<int
   updateFilter(false);
 }
 
+bool DeployerListProxyModel::isSortedByLoadOrder() const
+{
+  return sortColumn() == DeployerListModel::load_order_col || sortColumn() == -1;
+}
+
+bool DeployerListProxyModel::lessThan(const QModelIndex& left, const QModelIndex& right) const
+{
+  if(QSortFilterProxyModel::lessThan(left, right))
+    return true;
+  if(QSortFilterProxyModel::lessThan(right, left))
+    return false;
+  // For a descending order, this function is called with swapped arguments.
+  return sortOrder() == Qt::AscendingOrder ? left.row() < right.row() : left.row() > right.row();
+}
+
 void DeployerListProxyModel::updateRowCountLabel()
 {
   row_count_label_->setText("Mods displayed: " + QString::number(rowCount()));
@@ -180,12 +195,13 @@ void DeployerListProxyModel::updateFilter(bool invalidate)
   int misses = 0;
   const auto colors = std::vector<QBrush>{ QBrush(colors::LIGHT_BLUE), QBrush(colors::ORANGE) };
   const auto default_color = QApplication::palette().text();
-  for(int row = 0; row < rowCount(); row++)
+  // This uses the load order, so that sorting by another column does not change any colors.
+  for(int row = 0; row < sourceModel()->rowCount(); row++)
   {
-    const int mod_id =
-      sourceModel()->data(mapToSource(index(row, 0)), ModListModel::mod_id_role).toInt();
+    const auto source_index = sourceModel()->index(row, 0);
+    const int mod_id = source_index.data(ModListModel::mod_id_role).toInt();
     const int group = conflict_groups_[mod_id];
-    if(group == no_conflict_group_)
+    if(group == no_conflict_group_ || !mapFromSource(source_index).isValid())
     {
       row_text_colors_.push_back(default_color);
       continue;

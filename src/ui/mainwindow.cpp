@@ -121,6 +121,10 @@ void MainWindow::closeEvent(QCloseEvent* event)
   settings.setValue("mod_list_sort_column",
                     ui->mod_list->horizontalHeader()->sortIndicatorSection());
   settings.setValue("mod_list_sort_order", ui->mod_list->horizontalHeader()->sortIndicatorOrder());
+  settings.setValue("deployer_list_sort_column",
+                    ui->deployer_list->horizontalHeader()->sortIndicatorSection());
+  settings.setValue("deployer_list_sort_order",
+                    ui->deployer_list->horizontalHeader()->sortIndicatorOrder());
   ipc_server_->shutdown();
   event->accept();
 }
@@ -456,11 +460,17 @@ void MainWindow::setupLists()
                                               deployer_list_cell_delegate_);
   ui->deployer_list->setItemDelegateForColumn(DeployerListModel::tags_col,
                                               deployer_list_cell_delegate_);
+  ui->deployer_list->setItemDelegateForColumn(DeployerListModel::load_order_col,
+                                              deployer_list_cell_delegate_);
   deployer_list_proxy_->setSourceModel(deployer_model_);
   ui->deployer_list->setModel(deployer_list_proxy_);
   deployer_list_proxy_->setFilterKeyColumn(DeployerListModel::name_col);
   deployer_list_proxy_->setFilterCaseSensitivity(Qt::CaseInsensitive);
   deployer_list_proxy_->setFilterRole(Qt::DisplayRole);
+  deployer_list_proxy_->setSortRole(DeployerListModel::sort_role);
+  deployer_list_proxy_->setSortCaseSensitivity(Qt::CaseInsensitive);
+  ui->deployer_list->horizontalHeader()->moveSection(DeployerListModel::load_order_col, 0);
+  ui->deployer_list->sortByColumn(DeployerListModel::load_order_col, Qt::AscendingOrder);
   ui->deployer_list->setAcceptDrops(true);
   ui->deployer_list->setDropIndicatorShown(true);
   ui->deployer_list->setEnableDragReorder(true);
@@ -1128,6 +1138,18 @@ void MainWindow::loadSettings()
     ui->mod_list->sortByColumn(mod_list_sort_column,
                                static_cast<Qt::SortOrder>(mod_list_sort_order));
   }
+  const int deployer_list_sort_column =
+    settings.value("deployer_list_sort_column", DeployerListModel::load_order_col).toInt();
+  const int deployer_list_sort_order =
+    settings.value("deployer_list_sort_order", Qt::SortOrder::AscendingOrder).toInt();
+  if(deployer_list_sort_column >= 0 &&
+     deployer_list_sort_column < deployer_model_->columnCount() &&
+     (deployer_list_sort_order == Qt::SortOrder::DescendingOrder ||
+      deployer_list_sort_order == Qt::SortOrder::AscendingOrder))
+  {
+    ui->deployer_list->sortByColumn(deployer_list_sort_column,
+                                    static_cast<Qt::SortOrder>(deployer_list_sort_order));
+  }
 }
 
 void MainWindow::setTabWidgetStyleSheet()
@@ -1752,10 +1774,8 @@ void MainWindow::onDeployerListContextMenu(QPoint pos)
   if(!has_visible_actions)
     return;
   auto idx = ui->deployer_list->indexAt(pos);
-  pos.setY(pos.y() + ui->deployer_list->horizontalHeader()->sizeHint().height());
-  pos.setX(pos.x() + ui->deployer_list->verticalHeader()->sizeHint().width());
   if(idx.row() >= 0)
-    deployer_list_menu_->exec(ui->deployer_list->mapToGlobal(pos));
+    deployer_list_menu_->exec(ui->deployer_list->viewport()->mapToGlobal(pos));
 }
 
 void MainWindow::onAddToDeployerAccept(std::vector<int>& mod_ids, std::vector<bool> deployers)
@@ -2193,7 +2213,8 @@ void MainWindow::resizeModListColumns()
 
 void MainWindow::resizeDeployerListColumns()
 {
-  ui->deployer_list->setColumnWidth(DeployerListModel::status_col, 60);
+  ui->deployer_list->resizeColumnToContents(DeployerListModel::status_col);
+  ui->deployer_list->resizeColumnToContents(DeployerListModel::load_order_col);
   ui->deployer_list->resizeColumnToContents(DeployerListModel::name_col);
   ui->deployer_list->resizeColumnToContents(DeployerListModel::id_col);
 }
