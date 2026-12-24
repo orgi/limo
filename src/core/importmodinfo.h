@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include "fomod/choices.h"
 #include <chrono>
 #include <filesystem>
 #include <string>
@@ -84,6 +85,11 @@ struct ImportModInfo
   int root_level = 0;
   /*! \brief Contains pairs of source and destination paths for installation files. */
   std::vector<std::pair<std::filesystem::path, std::filesystem::path>> files{};
+  /*!
+   * \brief Choices made in the fomod installer. Until that installer has been completed, this
+   * contains the choices from a previous installation of the same mod, if there are any.
+   */
+  fomod::Choices fomod_choices{};
   /*! \brief If true: The newly installed mod will replace the mod specified in group. */
   bool replace_mod = false;
   /*! \brief Ids of deployers to which the new mod will be added. */

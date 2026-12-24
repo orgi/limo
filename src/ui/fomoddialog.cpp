@@ -9,6 +9,8 @@
 #include <QLabel>
 #include <QPushButton>
 #include <QRadioButton>
+#include <algorithm>
+#include <format>
 
 namespace sfs = std::filesystem;
 
@@ -45,6 +47,9 @@ void FomodDialog::setupDialog(const sfs::path& config_file,
   installer_->init(config_file, paths_are_case_invariant, target_path, app_version.toStdString());
   back_button_->setVisible(false);
   has_no_steps_ = installer_->hasNoSteps();
+  if(!has_no_steps_ && !info.fomod_choices.steps.empty())
+    Log::info(std::format("Restoring previous FOMOD choices for '{}'",
+                          info.fomod_choices.module_name));
   updateInstallStep();
   updateNextButton();
 }
@@ -94,6 +99,8 @@ void FomodDialog::updateInstallStep(
     cur_step_ = *step;
   else
     cur_step_ = prev_step->second;
+  const auto selection =
+    prev_step ? prev_step->first : installer_->getPreviousSelection(import_mod_info_.fomod_choices);
   auto frame = new QFrame();
   ui->group_area->setWidget(frame);
   auto group_layout = new QVBoxLayout();
@@ -128,6 +135,8 @@ void FomodDialog::updateInstallStep(
     if(group.type == group.at_most_one)
     {
       auto button = new FomodRadioButton("None", "", "", ui->description_label, ui->image_label);
+      if(!selection.empty())
+        button->setChecked(std::ranges::count(selection[group_idx - 1], true) == 0);
       box_layout->addWidget(button);
       button_group->addButton(button, -1);
       none_groups_.insert(group_idx - 1);
@@ -146,12 +155,10 @@ void FomodDialog::updateInstallStep(
       if(plugin.type == fomod::PluginType::recommended)
       {
         plugin_type = "[Recommended] ";
-        button->setChecked(true);
       }
       else if(plugin.type == fomod::PluginType::required)
       {
         plugin_type = "[Required] ";
-        button->setChecked(true);
         button->setPalette(required_palette);
       }
       else if(plugin.type == fomod::PluginType::not_usable)
@@ -172,8 +179,12 @@ void FomodDialog::updateInstallStep(
         button->setToolTip(tooltip_text);
       }
       button->setText(plugin_type + button->text());
-      if(prev_step && !(prev_step->first.empty()))
-        button->setChecked(prev_step->first[group_idx - 1][plugin_idx]);
+      // This must only be set once, since Qt does not allow radio buttons to be unchecked here.
+      if(!selection.empty())
+        button->setChecked(selection[group_idx - 1][plugin_idx]);
+      else
+        button->setChecked(plugin.type == fomod::PluginType::recommended ||
+                           plugin.type == fomod::PluginType::required);
       box_layout->addWidget(button);
       button_group->addButton(button, plugin_idx);
       if(!(group.type == fomod::PluginGroup::at_most_one ||
@@ -285,6 +296,7 @@ void FomodDialog::onNextButtonPressed()
     else
     {
       import_mod_info_.files = result_;
+      import_mod_info_.fomod_choices = installer_->getChoices(getSelection());
       emit addModAccepted(app_id_, import_mod_info_);
     }
     accept();

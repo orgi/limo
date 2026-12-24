@@ -7,6 +7,7 @@
 #include <QMessageBox>
 #include <QSettings>
 #include <QUrl>
+#include <format>
 #include <regex>
 
 namespace sfs = std::filesystem;
@@ -729,6 +730,19 @@ void ApplicationManager::sortModsByConflicts(int app_id, int deployer)
 void ApplicationManager::extractArchive(ImportModInfo info)
 {
   handleExceptionsForFunction(performExtraction, info, this);
+  if(info.last_action_was_successful && appIndexIsValid(info.app_id, false))
+  {
+    try
+    {
+      info.fomod_choices = apps_[info.app_id].getFomodChoices(info);
+    }
+    catch(std::exception& error)
+    {
+      // The mod can still be installed without these.
+      sendLogMessage(Log::LOG_WARNING,
+                     std::format("Failed to load previous FOMOD choices: {}", error.what()));
+    }
+  }
   emit extractionComplete(info);
 }
 
