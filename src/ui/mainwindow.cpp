@@ -141,6 +141,8 @@ void MainWindow::setCmdArgument(std::string argument)
     info.remote_request_url = argument;
     mod_import_queue_.push(info);
   }
+  else
+    Log::warning("Ignoring unsupported download link: \"" + argument + "\"");
 }
 
 void MainWindow::setDebugMode(bool enabled)
@@ -851,42 +853,52 @@ void MainWindow::showEditDeployerDialog(int deployer)
 
 void MainWindow::importMod()
 {
-  ImportModInfo info = mod_import_queue_.top();
+  if(!is_initialized_ || import_in_progress_ || mod_import_queue_.empty())
+    return;
+
+  const ImportModInfo info = mod_import_queue_.top();
+  mod_import_queue_.pop();
+  import_in_progress_ = true;
   setBusyStatus(true);
   if(info.action_type == ImportModInfo::download)
   {
     if(!initNexusApiKey())
     {
-      mod_import_queue_.pop();
-      setBusyStatus(false);
-      if(!mod_import_queue_.empty())
-        importMod();
+      finishImport();
       return;
     }
     setStatusMessage("Downloading mod");
     emit downloadMod(info);
   }
-  else if(info.action_type == ImportModInfo::extract)
+  else
+    extractMod(info);
+}
+
+void MainWindow::extractMod(const ImportModInfo& info)
+{
+  setBusyStatus(true);
+  try
   {
-    if(std::filesystem::exists(info.target_path))
-    {
-      try
-      {
-        std::filesystem::remove_all(info.target_path);
-      }
-      catch(std::filesystem::filesystem_error& error)
-      {
-        onReceiveError(
-          "File system error",
-          std::format("Error while trying to delete '{}'", info.target_path.string()).c_str());
-        setBusyStatus(false);
-        return;
-      }
-    }
-    Log::info("Importing mod '" + info.local_source.string() + "'");
-    setStatusMessage("Importing mod");
-    emit extractArchive(info);
+    std::filesystem::remove_all(info.target_path);
   }
+  catch(std::filesystem::filesystem_error& error)
+  {
+    onReceiveError(
+      "File system error",
+      std::format("Error while trying to delete '{}'", info.target_path.string()).c_str());
+    finishImport();
+    return;
+  }
+  Log::info("Importing mod '" + info.local_source.string() + "'");
+  setStatusMessage("Importing mod");
+  emit extractArchive(info);
+}
+
+void MainWindow::finishImport()
+{
+  import_in_progress_ = false;
+  setBusyStatus(false);
+  importMod();
 }
 
 void MainWindow::setBusyStatus(bool busy, bool show_progress_bar, bool disable_app_launch)
@@ -1431,7 +1443,6 @@ void MainWindow::initRootLevelConditions()
 
 void MainWindow::onModAdded(QList<QUrl> paths)
 {
-  const bool was_empty = mod_import_queue_.empty();
   for(const QUrl& url : paths)
   {
     ImportModInfo info;
@@ -1442,8 +1453,7 @@ void MainWindow::onModAdded(QList<QUrl> paths)
     info.target_path /= temp_dir_.toStdString();
     mod_import_queue_.push(info);
   }
-  if(was_empty)
-    importMod();
+  importMod();
 }
 
 void MainWindow::onAddModDialogAccept(int app_id, ImportModInfo info)
@@ -1465,16 +1475,20 @@ void MainWindow::onGetModInfo(std::vector<ModInfo> mod_info)
 {
   updateModList(mod_info);
   mod_list_proxy_->updateRowCountLabel();
-  if(!is_initialized_ && !mod_import_queue_.empty())
+  if(!is_initialized_)
   {
-    ImportModInfo info = mod_import_queue_.top();
-    mod_import_queue_.pop();
-    info.app_id = currentApp();
-    info.queue_time = std::chrono::high_resolution_clock::now();
-    mod_import_queue_.push(info);
+    is_initialized_ = true;
+    // Mods requested during startup were queued before the current app was known.
+    std::priority_queue<ImportModInfo> queue;
+    for(; !mod_import_queue_.empty(); mod_import_queue_.pop())
+    {
+      ImportModInfo info = mod_import_queue_.top();
+      info.app_id = currentApp();
+      queue.push(info);
+    }
+    mod_import_queue_ = std::move(queue);
     importMod();
   }
-  is_initialized_ = true;
 }
 
 void MainWindow::onGetDeployerInfo(DeployerInfo depl_info)
@@ -2008,7 +2022,6 @@ void MainWindow::onModAddedToGroup(int mod_id, int target_id)
 void MainWindow::onAddModAborted(QString temp_dir)
 {
   Log::info("Mod installation aborted");
-  bool abort = true;
   if(!mod_import_queue_.empty())
   {
     QMessageBox box;
@@ -2029,18 +2042,9 @@ void MainWindow::onAddModAborted(QString temp_dir)
     int answer = box.exec();
     if(answer == QMessageBox::Yes)
       mod_import_queue_ = std::priority_queue<ImportModInfo>();
-    else
-      abort = false;
   }
 
-  if(abort)
-  {
-    ui->mod_list->setAcceptDrops(true);
-    ui->deployer_list->setAcceptDrops(true);
-    setBusyStatus(false);
-  }
-  else
-    importMod();
+  // The next import extracts to the same directory, so this has to happen before it is started.
   try
   {
     if(std::filesystem::exists(temp_dir.toStdString()))
@@ -2050,6 +2054,7 @@ void MainWindow::onAddModAborted(QString temp_dir)
   {
     Log::error("Filesystem error: Failed to delete temporary extraction directory.");
   }
+  finishImport();
 }
 
 void MainWindow::onModMovedTo(int from, int to)
@@ -2061,13 +2066,11 @@ void MainWindow::onModMovedTo(int from, int to)
 void MainWindow::onExtractionComplete(ImportModInfo info)
 {
   setBusyStatus(false);
-  mod_import_queue_.pop();
   if(!info.last_action_was_successful)
   {
-    if(!mod_import_queue_.empty())
-      importMod();
     setStatusMessage("Import failed", 3000);
     Log::error("Failed to import mod \"" + info.local_source.string() + "\"");
+    finishImport();
     return;
   }
   setStatusMessage("Mod imported", 3000);
@@ -3223,22 +3226,19 @@ void MainWindow::onReceiveIpcMessage(QString message)
     info.action_type = ImportModInfo::download;
     info.remote_request_url = message.toStdString();
     mod_import_queue_.push(info);
-    if(mod_import_queue_.size() == 1)
-      importMod();
+    importMod();
   }
   else
-    Log::debug("Unknown IPC message: \"" + message.toStdString() + "\"");
+    Log::warning("Ignoring unsupported download link: \"" + message_str + "\"");
 }
 
 void MainWindow::onDownloadComplete(ImportModInfo info)
 {
   onCompletedOperations("Download complete");
-  mod_import_queue_.pop();
   info.action_type = ImportModInfo::extract;
   info.target_path = ui->info_sdir_label->text().toStdString();
   info.target_path /= temp_dir_.toStdString();
-  mod_import_queue_.push(info);
-  importMod();
+  extractMod(info);
 }
 
 void MainWindow::onModDownloadRequested(int app_id,
@@ -3255,16 +3255,13 @@ void MainWindow::onModDownloadRequested(int app_id,
   info.target_group_id = mod_id;
   info.version_overwrite = version.toStdString();
   mod_import_queue_.push(info);
-  if(mod_import_queue_.size() == 1)
-    importMod();
+  importMod();
 }
 
 void MainWindow::onDownloadFailed()
 {
   onCompletedOperations("Download failed");
-  mod_import_queue_.pop();
-  if(!mod_import_queue_.empty())
-    importMod();
+  finishImport();
 }
 
 void MainWindow::on_actionReinstall_From_Local_triggered()
@@ -3297,8 +3294,7 @@ void MainWindow::on_actionReinstall_From_Local_triggered()
   info.name_overwrite = name;
   info.version_overwrite = version;
   mod_import_queue_.push(info);
-  if(mod_import_queue_.size() == 1)
-    importMod();
+  importMod();
 }
 
 void MainWindow::on_check_mod_updates_button_clicked()
@@ -3358,8 +3354,7 @@ void MainWindow::on_actionSuppress_Update_triggered()
 void MainWindow::onModInstallationComplete(bool success)
 {
   onCompletedOperations(success ? "Installation complete" : "Installation failed");
-  if(!mod_import_queue_.empty())
-    importMod();
+  finishImport();
 }
 
 void MainWindow::onGetExternalChangesInfo(int app_id,

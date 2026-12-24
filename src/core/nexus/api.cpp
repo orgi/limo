@@ -373,8 +373,9 @@ bool Api::initModInfo(ImportModInfo& info)
 
 std::optional<std::smatch> Api::nxmUrlIsValid(const std::string& nxm_url)
 {
+  // NexusMods can append more parameters, e.g. "&placement=requirements".
   const std::regex regex(
-    R"(nxm:\/\/(.+)\/mods\/(\d+)\/files\/(\d+)\?key=(.+)&expires=(\d+)&user_id=(\d+))");
+    R"(nxm:\/\/(.+)\/mods\/(\d+)\/files\/(\d+)\?key=([^&]+)&expires=(\d+)&user_id=(\d+)(?:&.*)?)");
   std::smatch match;
   std::regex_match(nxm_url, match, regex);
   if(match.empty())

@@ -4,8 +4,10 @@
 #include <archive.h>
 #include <archive_entry.h>
 #include <filesystem>
+#include <fstream>
 #include <ranges>
 #include <regex>
+#include <string_view>
 #define _UNIX
 #include <dll.hpp>
 
@@ -35,18 +37,13 @@ void Installer::extract(const sfs::path& source_path,
   }
   catch(CompressionError& error)
   {
-    std::string extension = source_path.extension().string();
-    std::transform(extension.begin(),
-                   extension.end(),
-                   extension.begin(),
-                   [](unsigned char c) { return std::tolower(c); });
-    if(extension == ".rar")
+    if(isRarArchive(source_path))
     {
       sfs::remove_all(dest_path);
       extractRarArchive(source_path, dest_path);
     }
     else
-      throw error;
+      throw;
   }
   for(const auto& dir_entry : sfs::recursive_directory_iterator(dest_path))
   {
@@ -284,12 +281,20 @@ void Installer::setIsAFlatpak(bool is_a_flatpak)
 
 void Installer::throwCompressionError(struct archive* source)
 {
-  throw CompressionError("Error during archive extraction.");
+  // This is null if libarchive did not set an error message.
+  const char* message = archive_error_string(source);
+  if(message == nullptr)
+    throw CompressionError("Error during archive extraction.");
+  throw CompressionError(("Error during archive extraction: " + std::string(message)).c_str());
+}
 
-  // The following code sometimes crashes during execution of archive_error_string:
-
-  // throw CompressionError(
-  // ("Error during archive extraction: " + std::string(archive_error_string(source))).c_str());
+bool Installer::isRarArchive(const sfs::path& path)
+{
+  // Shared by all RAR versions since 1.5.
+  constexpr std::string_view signature = "Rar!\x1a\x07";
+  std::string header(signature.size(), '\0');
+  std::ifstream file(path, std::ios::binary);
+  return file.read(header.data(), header.size()) && header == signature;
 }
 
 void Installer::copyArchive(struct archive* source, struct archive* dest)

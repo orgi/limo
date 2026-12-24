@@ -143,6 +143,13 @@ private:
    */
   static void throwCompressionError(struct archive* source);
   /*!
+   * \brief Checks if the given file is a rar archive. This checks the file's signature instead of
+   * its extension, since files downloaded from NexusMods can have names without an extension.
+   * \param path Path to the file.
+   * \return True if the file is a rar archive.
+   */
+  static bool isRarArchive(const std::filesystem::path& path);
+  /*!
    * \brief Copies data from given source archive to given destination archive.
    * Throws CompressionError when an reading or writing fails.
    * \param source Source archive.

@@ -225,8 +225,17 @@ private:
   std::unique_ptr<ChangelogDialog> changelog_dialog_;
   /*! \brief Stores the index in ui->mod_list of a mod before being added to a group. */
   int last_mod_list_index_ = -1;
-  /*! \brief Contains all queued mods to be downloaded or extracted. */
+  /*!
+   * \brief Contains all queued mods to be downloaded or extracted. Does not contain the mod
+   * which is currently being imported.
+   */
   std::priority_queue<ImportModInfo> mod_import_queue_;
+  /*!
+   * \brief True from the start of a mod's download or extraction until it has been installed,
+   * has been aborted or has failed. All imports share one temporary extraction directory, so only
+   * one may be active at a time.
+   */
+  bool import_in_progress_ = false;
   /*! \brief Last position of the scroll bar for ui->deployer_list */
   int deployer_list_slider_pos_ = 0;
   /*! \brief Last position of the scroll bar for ui->mod_list */
@@ -372,9 +381,20 @@ private:
    */
   void showEditDeployerDialog(int deployer);
   /*!
-   * \brief Extracts or downloads the next mod in mod_import_targets_.
+   * \brief Extracts or downloads the next mod in \ref mod_import_queue_. Does nothing if the queue
+   * is empty, if another import is still in progress or if no app has been loaded yet.
    */
   void importMod();
+  /*!
+   * \brief Clears the temporary extraction directory, then begins extraction of the given mod.
+   * Must only be called for the import which is currently in progress.
+   * \param info Contains all data needed to extract the mod archive.
+   */
+  void extractMod(const ImportModInfo& info);
+  /*!
+   * \brief Marks the current import as finished and starts the next one, if there is any.
+   */
+  void finishImport();
   /*!
    * \brief Sets the visibility status of the progress bar and disabled various UI elements while
    * the \ref ApplicationManager is busy.
