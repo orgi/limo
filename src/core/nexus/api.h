@@ -9,6 +9,7 @@
 #include "mod.h"
 #include "../importmodinfo.h"
 #include <cpr/cpr.h>
+#include <mutex>
 #include <string>
 #include <regex>
 
@@ -167,5 +168,7 @@ public:
 private:
   /*! \brief The API key used for all operations. */
   inline static std::string api_key_ = "";
+  /*! \brief Protects \ref api_key_, since it is used by multiple threads. */
+  inline static std::mutex api_key_mutex_;
 };
 }

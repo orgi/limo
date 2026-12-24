@@ -261,6 +261,8 @@ set(PROJECT_SOURCES
         src/ui/deployerlistproxymodel.h
         src/ui/deployerlistview.cpp
         src/ui/deployerlistview.h
+        src/ui/downloader.cpp
+        src/ui/downloader.h
         src/ui/editautotagsdialog.cpp
         src/ui/editautotagsdialog.h
         src/ui/editautotagsdialog.ui
@@ -335,6 +337,8 @@ set(PROJECT_SOURCES
         src/ui/tabletoolbutton.h
         src/ui/tagcheckbox.cpp
         src/ui/tagcheckbox.h
+        src/ui/taskprogressbar.cpp
+        src/ui/taskprogressbar.h
         src/ui/validatinglineedit.cpp
         src/ui/validatinglineedit.h
         src/ui/versionboxdelegate.cpp

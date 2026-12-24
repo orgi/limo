@@ -8,15 +8,19 @@
 using namespace nexus;
 namespace str = std::ranges;
 
+/*! \brief Aborts requests needed for a download if the server does not respond. */
+const cpr::Timeout DOWNLOAD_REQUEST_TIMEOUT{ std::chrono::milliseconds{ 60000 } };
+
 
 void Api::setApiKey(const std::string& api_key)
 {
+  std::scoped_lock lock(api_key_mutex_);
   api_key_ = api_key;
 }
 
 bool Api::isInitialized()
 {
-  return !api_key_.empty();
+  return !getApiKey().empty();
 }
 
 Mod Api::getMod(const std::string& mod_url)
@@ -32,7 +36,7 @@ Mod Api::getMod(const std::string& domain_name, long mod_id)
   cpr::Response response =
     cpr::Get(cpr::Url(std::format(
                "https://api.nexusmods.com/v1/games/{}/mods/{}.json", domain_name, mod_id)),
-             cpr::Header{ { "apikey", api_key_ } });
+             cpr::Header{ { "apikey", getApiKey() } });
   if(response.status_code != 200)
     throw std::runtime_error(
       std::format("Failed to get data for mod with id {} from NexusMods. Response code was {}",
@@ -48,7 +52,7 @@ void Api::trackMod(const std::string& mod_url)
     throw std::runtime_error(std::format("Could not parse mod URL: \"{}\".", mod_url));
   const cpr::Response response =
     cpr::Post(cpr::Url("https://api.nexusmods.com/v1/user/tracked_mods.json"),
-              cpr::Header{ { "apikey", api_key_ } },
+              cpr::Header{ { "apikey", getApiKey() } },
               cpr::Parameters{ { "domain_name", domain_and_mod->first },
                                { "mod_id", std::to_string(domain_and_mod->second) } });
 }
@@ -60,7 +64,7 @@ void Api::untrackMod(const std::string& mod_url)
     throw std::runtime_error(std::format("Could not parse mod URL: \"{}\".", mod_url));
   const cpr::Response response =
     cpr::Delete(cpr::Url("https://api.nexusmods.com/v1/user/tracked_mods.json"),
-                cpr::Header{ { "apikey", api_key_ } },
+                cpr::Header{ { "apikey", getApiKey() } },
                 cpr::Parameters{ { "domain_name", domain_and_mod->first },
                                  { "mod_id", std::to_string(domain_and_mod->second) } });
 }
@@ -68,7 +72,7 @@ void Api::untrackMod(const std::string& mod_url)
 std::vector<Mod> Api::getTrackedMods()
 {
   cpr::Response response = cpr::Get(cpr::Url("https://api.nexusmods.com/v1/user/tracked_mods.json"),
-                                    cpr::Header{ { "apikey", api_key_ } });
+                                    cpr::Header{ { "apikey", getApiKey() } });
   if(response.status_code != 200)
     throw std::runtime_error(std::format(
       "Failed to get tracked mods from NexusMods. Response code was: {}", response.status_code));
@@ -96,7 +100,8 @@ std::vector<File> Api::getModFiles(const std::string& mod_url)
   cpr::Response response =
     cpr::Get(cpr::Url(std::format(
                "https://api.nexusmods.com/v1/games/{}/mods/{}/files.json", domain_name, mod_id)),
-             cpr::Header{ { "apikey", api_key_ } });
+             cpr::Header{ { "apikey", getApiKey() } },
+             DOWNLOAD_REQUEST_TIMEOUT);
   if(response.status_code != 200)
     throw std::runtime_error(
       std::format("Failed to get mod files for mod with id {} from NexusMods. Response code was {}",
@@ -128,7 +133,8 @@ std::string Api::getDownloadUrl(const std::string& mod_url, long file_id)
                domain_name,
                mod_id,
                file_id)),
-             cpr::Header{ { "apikey", api_key_ } });
+             cpr::Header{ { "apikey", getApiKey() } },
+             DOWNLOAD_REQUEST_TIMEOUT);
   if(response.status_code == 403)
     throw std::runtime_error(
       "Generation of download links for NexusMods is restricted to premium accounts."
@@ -167,12 +173,13 @@ std::string Api::getDownloadUrl(const std::string& nxm_url)
                domain_name,
                mod_id,
                file_id)),
-             cpr::Header{ { "apikey", api_key_ } },
+             cpr::Header{ { "apikey", getApiKey() } },
              cpr::Parameters{ { "game_domain_name", domain_name },
                               { "id", file_id },
                               { "mod_id", mod_id },
                               { "key", key },
-                              { "expires", expires } });
+                              { "expires", expires } },
+             DOWNLOAD_REQUEST_TIMEOUT);
   if(response.status_code == 400)
     throw std::runtime_error("Failed to generate download link. Check if the account used on "
                              "NexusMods matches the one for the API key in Limo.");
@@ -212,7 +219,7 @@ std::vector<std::pair<std::string, std::vector<std::string>>> Api::getChangelogs
   cpr::Response response = cpr::Get(
     cpr::Url(std::format(
       "https://api.nexusmods.com/v1/games/{}/mods/{}/changelogs.json", domain_name, mod_id)),
-    cpr::Header{ { "apikey", api_key_ } });
+    cpr::Header{ { "apikey", getApiKey() } });
   if(response.status_code != 200)
     throw std::runtime_error(std::format(
       "Failed to get changelogs for mod with id {} from NexusMods. Response code was {}",
@@ -321,6 +328,7 @@ std::string Api::getNexusPageUrl(const std::string& nxm_url)
 
 std::string Api::getApiKey()
 {
+  std::scoped_lock lock(api_key_mutex_);
   return api_key_;
 }
 

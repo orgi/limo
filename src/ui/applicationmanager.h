@@ -424,10 +424,14 @@ signals:
    *  \brief Sends a list containing all \ref ModdedApplication "application" names.
    *  \param names The list of names.
    *  \param icon_paths Paths to application icons.
+   *  \param staging_dirs Paths to the staging directories.
    *  \param is_new Indicates whether this was emitted after adding a new \ref
    * ModdedApplication "application".
    */
-  void sendApplicationNames(QStringList names, QStringList icon_paths, bool is_new);
+  void sendApplicationNames(QStringList names,
+                            QStringList icon_paths,
+                            QStringList staging_dirs,
+                            bool is_new);
   /*!
    *  \brief Emitted after potentially slow operations, e.g. installing a mod, are completed.
    *  \param message Status message to show in the main window.
@@ -493,13 +497,6 @@ signals:
    * \param page Contains all data for the mod.
    */
   void sendNexusPage(int app_id, int mod_id, nexus::Page page);
-  /*!
-   * \brief Signals successful completion of a mod download.
-   * \param info ImportModInfo::local_source contains the download directory.
-   */
-  void downloadComplete(ImportModInfo info);
-  /*! \brief Signals a failed download. */
-  void downloadFailed();
   /*!
    * \brief Signals mod installation has been completed.
    * \param success If true: Installation was successful.
@@ -967,15 +964,6 @@ public slots:
    * \param mod_id Target mod id.
    */
   void getNexusPage(int app_id, int mod_id);
-  /*!
-   * \brief Downloads a mod from nexusmods
-   *
-   * The mod is downloaded to the target apps staging directory. Uses either the given nxm URL
-   * or the mod and file id for the download.
-   *
-   * \param info Contains either a nxm URL or nexus mod and file ids.
-   */
-  void downloadMod(ImportModInfo info);
   /*!
    * \brief Checks for available mod updates on NexusMods.
    * \param app_id App for which mod updates are to be checked.
